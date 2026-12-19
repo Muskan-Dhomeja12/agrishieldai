@@ -84,6 +84,7 @@ def _load_sample_farm() -> None:
     demo = get_multi_field_demo_scenario()
     st.session_state["fields"] = [f.model_copy(deep=True) for f in demo["fields"]]
     st.session_state["budget_inr"] = float(demo["resources"].total_budget_inr)
+    st.session_state["budget_input"] = float(demo["resources"].total_budget_inr)
     st.session_state["demo_mode"] = True
     st.session_state["ai_error"] = None
     st.session_state["optimization_triggered"] = True
@@ -92,6 +93,7 @@ def _load_sample_farm() -> None:
 def _clear_farm() -> None:
     st.session_state["fields"] = []
     st.session_state["budget_inr"] = 15000.0
+    st.session_state["budget_input"] = 15000.0
     st.session_state["demo_mode"] = False
     st.session_state["ai_error"] = None
     st.session_state["optimization_triggered"] = False
@@ -100,18 +102,11 @@ def _clear_farm() -> None:
 def _shared_resources_for_budget(budget: float) -> SharedResourceConfig:
     """Build shared resource constraints from the user's available budget.
 
-    Sample Farm keeps its exact labour/input envelope; custom fields scale generously
-    so budget remains the primary visible control without hiding constraints.
+    Because the simplified Smart Allocation view exposes only the budget control,
+    labour and input unit ceilings are sized to cover the loaded fields so hidden
+    caps never silently override the user's budget decision.
     """
     fields: list[FieldRecord] = st.session_state["fields"]
-    if st.session_state["demo_mode"]:
-        return SharedResourceConfig(
-            total_budget_inr=float(budget),
-            total_worker_hours=24.0,
-            total_input_units=20.0,
-            input_availability_tier="good",
-            planning_horizon_days=7,
-        )
     total_hrs = max(24.0, sum(f.required_worker_hours for f in fields))
     total_units = max(20.0, sum(f.required_input_units for f in fields))
     return SharedResourceConfig(
@@ -573,14 +568,16 @@ def _page_smart_allocation() -> None:
         )
 
     # Budget input (instant What-If recalculation right here — zero Gemini API calls)
+    if "budget_input" not in st.session_state:
+        st.session_state["budget_input"] = float(st.session_state["budget_inr"])
     bcol1, bcol2 = st.columns([2.2, 1.0])
     with bcol1:
         budget = st.number_input(
             "Total available budget (₹ INR)",
             min_value=0.0,
             max_value=100000000.0,
-            value=float(st.session_state["budget_inr"]),
             step=1000.0,
+            key="budget_input",
             help="Change your budget to immediately compare which fields fit best.",
         )
         st.session_state["budget_inr"] = float(budget)
