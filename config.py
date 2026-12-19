@@ -11,8 +11,8 @@ from dotenv import load_dotenv
 load_dotenv(override=False)
 
 APP_NAME: Final[str] = "AgriShield AI"
-APP_TITLE: Final[str] = "AI-Powered Farm Triage and Resource Optimization"
-APP_TAGLINE: Final[str] = "Protect Every Acre. Optimize Every Decision."
+APP_TITLE: Final[str] = "AgriShield AI"
+APP_TAGLINE: Final[str] = "Healthier Crops. Smarter Decisions."
 
 # Exact palette — AgriShield Enterprise Design System
 PALETTE: Final[dict[str, str]] = {
