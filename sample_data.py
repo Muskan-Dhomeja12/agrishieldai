@@ -7,7 +7,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-from schemas import ActionPlan, CropAssessment, FarmProfile
+from schemas import ActionPlan, CropAssessment, FarmProfile, FieldRecord, SharedResourceConfig
 
 
 def _generate_demo_leaf_image(title: str, subtitle: str, leaf_color: tuple[int, int, int], spot_color: tuple[int, int, int] | None) -> bytes:
@@ -341,4 +341,97 @@ def get_demo_scenarios() -> dict[str, dict[str, Any]]:
                 spot_color=None,
             ),
         },
+    }
+
+
+def get_multi_field_demo_scenario() -> dict[str, Any]:
+    """Presentation-ready 3-field simulated scenario for shared resource optimization.
+
+    All numerical outputs are computed dynamically by `optimizer_engine.optimize_multi_field_allocation`:
+      Field A (Tomato):  Baseline ₹35,000 | Cost ₹7,000  | Residual ₹10,000 | Net Savings ₹18,000
+      Field B (Potato):  Baseline ₹70,000 | Cost ₹10,000 | Residual ₹10,000 | Net Savings ₹50,000
+      Field C (Soybean): Baseline ₹20,000 | Cost ₹5,000  | Residual ₹5,000  | Net Savings ₹10,000
+      Shared budget: ₹15,000 -> Optimal selection: {Field B, Field C}
+        Total baseline: ₹1,25,000 | Spend: ₹15,000 | Avoided: ₹75,000 | Net Savings: ₹60,000 | Remaining: ₹0
+    """
+    fields = [
+        FieldRecord(
+            field_id="FIELD-A",
+            field_name="Field A — North Plot",
+            crop_type="Tomato",
+            total_acres=5.0,
+            affected_acres=2.0,
+            growth_stage="Fruiting / Grain Filling",
+            expected_revenue_inr=175000.0,
+            assessment_mode="ai_image",
+            data_source_label="Simulated AI Assessment (Demo)",
+            known_or_suspected_problem="Suspected Early Blight (Alternaria-like spotting)",
+            visible_severity="moderate",
+            loss_rate=0.50,  # 175,000 * (2/5) * 0.50 = ₹35,000
+            intervention_cost_inr=7000.0,
+            effectiveness=5.0 / 7.0,  # residual = 35,000 * (2/7) = ₹10,000
+            required_worker_hours=10.0,
+            required_input_units=6.0,
+            required_input_tier="moderate",
+            urgency="prompt_expert_review",
+            expert_review_required=True,
+            notes="SIMULATED DEMO — Lower canopy leaf spotting reported across north block.",
+        ),
+        FieldRecord(
+            field_id="FIELD-B",
+            field_name="Field B — East Valley",
+            crop_type="Potato",
+            total_acres=10.0,
+            affected_acres=4.0,
+            growth_stage="Fruiting / Grain Filling",
+            expected_revenue_inr=350000.0,
+            assessment_mode="ai_image",
+            data_source_label="Simulated AI Assessment (Demo)",
+            known_or_suspected_problem="Suspected Late Blight (Phytophthora-like lesions)",
+            visible_severity="high",
+            loss_rate=0.50,  # 350,000 * (4/10) * 0.50 = ₹70,000
+            intervention_cost_inr=10000.0,
+            effectiveness=6.0 / 7.0,  # residual = 70,000 * (1/7) = ₹10,000
+            required_worker_hours=14.0,
+            required_input_units=10.0,
+            required_input_tier="moderate",
+            urgency="urgent_expert_review",
+            expert_review_required=True,
+            notes="SIMULATED DEMO — High-value potato block exposed after cool, misty mornings.",
+        ),
+        FieldRecord(
+            field_id="FIELD-C",
+            field_name="Field C — South Ridge",
+            crop_type="Soybean",
+            total_acres=6.0,
+            affected_acres=2.0,
+            growth_stage="Vegetative",
+            expected_revenue_inr=150000.0,
+            assessment_mode="farmer_reported",
+            data_source_label="Simulated Farmer Report (Demo)",
+            known_or_suspected_problem="Farmer-reported early rust / foliar stress",
+            visible_severity="low",
+            loss_rate=0.40,  # 150,000 * (2/6) * 0.40 = ₹20,000
+            intervention_cost_inr=5000.0,
+            effectiveness=0.75,  # residual = 20,000 * 0.25 = ₹5,000
+            required_worker_hours=8.0,
+            required_input_units=5.0,
+            required_input_tier="minimal",
+            urgency="elevated_monitoring",
+            expert_review_required=False,
+            notes="SIMULATED DEMO — Localized yellowing spotted by field scout.",
+        ),
+    ]
+    resources = SharedResourceConfig(
+        total_budget_inr=15000.0,
+        total_worker_hours=24.0,
+        total_input_units=20.0,
+        input_availability_tier="good",
+        planning_horizon_days=7,
+    )
+    return {
+        "label": "Multi-Field Demo (Simulated): 3 Fields · ₹15,000 Shared Budget",
+        "fields": fields,
+        "resources": resources,
+        "badge": "SIMULATED DEMO DATA",
     }

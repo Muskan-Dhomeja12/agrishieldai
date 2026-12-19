@@ -226,3 +226,108 @@ class AnalysisRecord(BaseModel):
     image_filename: Optional[str] = None
     image_width: Optional[int] = None
     image_height: Optional[int] = None
+
+
+# ---------------------------------------------------------------------------
+# Multi-Field Farm Triage & Shared Resource Optimization Schemas
+# ---------------------------------------------------------------------------
+AssessmentMode = Literal["ai_image", "farmer_reported"]
+InputTier = Literal["none", "minimal", "moderate", "good"]
+
+
+class FieldRecord(BaseModel):
+    """Independent agricultural field profile for multi-field triage and optimization."""
+
+    field_id: str = Field(..., min_length=1, max_length=40)
+    field_name: str = Field(..., min_length=1, max_length=100)
+    crop_type: str = Field(..., min_length=1, max_length=80)
+    total_acres: float = Field(..., gt=0, le=100_000)
+    affected_acres: float = Field(..., ge=0, le=100_000)
+    growth_stage: str = Field(default="Fruiting / Grain Filling", max_length=80)
+    expected_revenue_inr: float = Field(..., ge=0, le=10_000_000_000)
+    assessment_mode: AssessmentMode = "farmer_reported"
+    data_source_label: str = Field(default="Farmer-reported", max_length=80)
+    known_or_suspected_problem: str = Field(default="None reported", max_length=200)
+    visible_severity: VisibleSeverity = "unknown"
+    loss_rate: float = Field(default=0.30, ge=0.0, le=1.0)
+    intervention_cost_inr: float = Field(default=0.0, ge=0.0, le=100_000_000)
+    effectiveness: float = Field(default=0.0, ge=0.0, le=1.0)
+    required_worker_hours: float = Field(default=0.0, ge=0.0, le=100_000)
+    required_input_units: float = Field(default=0.0, ge=0.0, le=100_000)
+    required_input_tier: InputTier = "minimal"
+    urgency: UrgencyLevel = "routine_monitoring"
+    expert_review_required: bool = False
+    ai_assessment: Optional[CropAssessment] = None
+    image_bytes_available: bool = False
+    notes: str = Field(default="", max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_field_area(self) -> "FieldRecord":
+        if self.affected_acres > self.total_acres:
+            raise ValueError(
+                f"Field '{self.field_name}': affected acreage ({self.affected_acres:.2f} ac) "
+                f"cannot exceed total acreage ({self.total_acres:.2f} ac)."
+            )
+        return self
+
+
+class SharedResourceConfig(BaseModel):
+    """Farm-wide shared resource constraints across all fields."""
+
+    total_budget_inr: float = Field(..., ge=0.0, le=10_000_000_000)
+    total_worker_hours: float = Field(..., ge=0.0, le=100_000)
+    total_input_units: float = Field(..., ge=0.0, le=100_000)
+    input_availability_tier: InputTier = "good"
+    planning_horizon_days: int = Field(default=7, ge=1, le=90)
+
+
+class FieldEvaluation(BaseModel):
+    """Deterministic financial evaluation of a single field (reuses core financial_engine formulas)."""
+
+    field: FieldRecord
+    affected_area_fraction: float
+    estimated_revenue_exposure: float
+    baseline_potential_loss: float
+    intervention_cost: float
+    residual_loss_if_treated: float
+    loss_avoided_if_treated: float
+    net_savings_if_treated: float
+    roi_percentage: Optional[float] = None
+    input_tier_feasible: bool = True
+
+
+class AllocationStrategyResult(BaseModel):
+    """Result of applying an allocation strategy under identical shared constraints."""
+
+    strategy_id: str
+    strategy_name: str
+    description: str
+    selected_field_ids: list[str]
+    selected_field_names: list[str]
+    deferred_field_ids: list[str]
+    deferred_field_names: list[str]
+    total_baseline_loss: float
+    total_intervention_cost: float
+    total_loss_avoided: float
+    total_residual_loss: float
+    total_net_savings: float
+    allocated_worker_hours: float
+    remaining_worker_hours: float
+    allocated_input_units: float
+    remaining_input_units: float
+    remaining_budget: float
+    urgent_deferred_fields: list[str] = Field(default_factory=list)
+    rationale: str
+
+
+class MultiFieldOptimizationResult(BaseModel):
+    """Complete outcome of exhaustive multi-field shared resource optimization."""
+
+    field_evaluations: list[FieldEvaluation]
+    optimal: AllocationStrategyResult
+    strategy_comparisons: list[AllocationStrategyResult]
+    combinations_evaluated: int
+    no_feasible_active_intervention: bool
+    has_negative_savings_candidates: bool
+    scalability_note: str
+    urgent_safeguard_note: Optional[str] = None

@@ -11,8 +11,38 @@ from dotenv import load_dotenv
 load_dotenv(override=False)
 
 APP_NAME: Final[str] = "AgriShield AI"
-APP_TITLE: Final[str] = "AI-Powered Crop Disease Detection and Business Impact Intelligence"
-APP_TAGLINE: Final[str] = "Detect the Disease. Predict the Impact. Protect the Profit."
+APP_TITLE: Final[str] = "AI-Powered Farm Triage and Resource Optimization"
+APP_TAGLINE: Final[str] = "Protect Every Acre. Optimize Every Decision."
+
+# Exact palette — AgriShield Enterprise Design System
+PALETTE: Final[dict[str, str]] = {
+    "primary": "#12372A",
+    "dark": "#0B2118",
+    "accent": "#22C55E",
+    "sage": "#E8F3EB",
+    "bg": "#F7F9F6",
+    "card": "#FFFFFF",
+    "text": "#172B20",
+    "muted": "#64748B",
+    "warning": "#F59E0B",
+    "critical": "#DC2626",
+}
+
+MAX_OPTIMIZER_FIELDS: Final[int] = 12
+
+# Clearly labelled AI connection / session states
+AI_STATUS_NOT_CONFIGURED: Final[str] = "AI not configured"
+AI_STATUS_CONFIGURED_UNVERIFIED: Final[str] = "AI configured but not verified"
+AI_STATUS_VERIFIED: Final[str] = "AI verified and operational"
+AI_STATUS_DEMO: Final[str] = "Demo mode"
+AI_STATUS_FAILED: Final[str] = "AI request failed"
+
+INPUT_UNIT_LABELS: Final[list[str]] = [
+    "Good (Sufficient stock available)",
+    "Moderate (Standard local stock)",
+    "Limited (Constrained supply)",
+    "None (No inputs currently available)",
+]
 
 DEFAULT_GEMINI_MODEL: Final[str] = "gemini-2.5-flash"
 FALLBACK_GEMINI_MODELS: Final[tuple[str, ...]] = (

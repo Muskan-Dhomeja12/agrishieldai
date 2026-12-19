@@ -8,9 +8,12 @@ import plotly.graph_objects as go
 
 from config import DEFAULT_LOSS_RATES_BY_SEVERITY, format_inr
 from schemas import (
+    AllocationStrategyResult,
     CropAssessment,
     FarmProfile,
+    FieldEvaluation,
     FinancialAssumptions,
+    MultiFieldOptimizationResult,
     ScenarioInput,
     ScenarioMetrics,
     ScenarioResult,
@@ -264,13 +267,193 @@ def build_sensitivity_chart(results: list[ScenarioResult]) -> go.Figure:
         height=350,
         margin=dict(l=16, r=16, t=44, b=68),
         paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="#faf9f6",
+        plot_bgcolor="#FFFFFF",
         title=dict(
             text="Low / Base / High Total Financial Impact Sensitivity",
-            font=dict(size=13.5, color="#14532d"),
+            font=dict(size=13.5, color="#12372A"),
         ),
-        yaxis=dict(title="Total Financial Impact (INR ₹)", gridcolor="#e2e8f0", tickprefix="₹"),
+        yaxis=dict(title="Total Financial Impact (INR ₹)", gridcolor="#E2E8F0", tickprefix="₹"),
         xaxis=dict(tickangle=-12),
         legend=dict(orientation="h", yanchor="bottom", y=-0.34, xanchor="center", x=0.5),
+    )
+    return fig
+
+
+# ---------------------------------------------------------------------------
+# Multi-Field Executive Visualizations (Consistent AgriShield Palette)
+# ---------------------------------------------------------------------------
+def build_field_risk_comparison_chart(evals: list[FieldEvaluation]) -> go.Figure:
+    """Compare revenue exposure and baseline potential loss across fields."""
+    names = [ev.field.field_name for ev in evals]
+    exposure = [ev.estimated_revenue_exposure for ev in evals]
+    baseline = [ev.baseline_potential_loss for ev in evals]
+    sev_colors = [
+        "#DC2626" if ev.field.visible_severity == "high"
+        else ("#F59E0B" if ev.field.visible_severity == "moderate" else "#22C55E")
+        for ev in evals
+    ]
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            name="Revenue Exposure",
+            x=names,
+            y=exposure,
+            marker_color="#CBD5E1",
+            hovertemplate="%{x}<br>Revenue Exposure: ₹%{y:,.0f}<extra></extra>",
+        )
+    )
+    fig.add_trace(
+        go.Bar(
+            name="Baseline Potential Loss",
+            x=names,
+            y=baseline,
+            marker_color=sev_colors,
+            text=[format_inr(v) for v in baseline],
+            textposition="outside",
+            hovertemplate="%{x}<br>Baseline Loss: ₹%{y:,.0f}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        barmode="group",
+        height=340,
+        margin=dict(l=16, r=16, t=46, b=52),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="#FFFFFF",
+        title=dict(text="Field Risk Exposure vs. Baseline Potential Loss", font=dict(size=13.5, color="#12372A")),
+        yaxis=dict(title="Amount (INR ₹)", gridcolor="#E8F3EB", tickprefix="₹"),
+        legend=dict(orientation="h", yanchor="bottom", y=-0.26, xanchor="center", x=0.5),
+    )
+    return fig
+
+
+def build_loss_vs_residual_chart(opt: MultiFieldOptimizationResult) -> go.Figure:
+    """Compare baseline loss vs residual loss after optimal allocation for each field."""
+    selected = set(opt.optimal.selected_field_ids)
+    names = [ev.field.field_name for ev in opt.field_evaluations]
+    baseline = [ev.baseline_potential_loss for ev in opt.field_evaluations]
+    residual = [
+        ev.residual_loss_if_treated if ev.field.field_id in selected else ev.baseline_potential_loss
+        for ev in opt.field_evaluations
+    ]
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            name="Baseline Potential Loss",
+            x=names,
+            y=baseline,
+            marker_color="#DC2626",
+            opacity=0.82,
+            hovertemplate="%{x}<br>Baseline Loss: ₹%{y:,.0f}<extra></extra>",
+        )
+    )
+    fig.add_trace(
+        go.Bar(
+            name="Residual Loss (Post-Allocation)",
+            x=names,
+            y=residual,
+            marker_color="#12372A",
+            text=[format_inr(v) for v in residual],
+            textposition="outside",
+            hovertemplate="%{x}<br>Residual Loss: ₹%{y:,.0f}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        barmode="group",
+        height=340,
+        margin=dict(l=16, r=16, t=46, b=52),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="#FFFFFF",
+        title=dict(text="Potential Loss vs. Residual Loss (Optimized Plan)", font=dict(size=13.5, color="#12372A")),
+        yaxis=dict(title="Amount (INR ₹)", gridcolor="#E8F3EB", tickprefix="₹"),
+        legend=dict(orientation="h", yanchor="bottom", y=-0.26, xanchor="center", x=0.5),
+    )
+    return fig
+
+
+def build_budget_allocation_chart(opt: MultiFieldOptimizationResult) -> go.Figure:
+    """Donut chart showing budget allocation across selected fields and remaining reserve."""
+    selected = set(opt.optimal.selected_field_ids)
+    labels: list[str] = []
+    values: list[float] = []
+    colors: list[str] = []
+    palette = ["#12372A", "#22C55E", "#0F766E", "#15803D", "#166534", "#047857"]
+
+    for i, ev in enumerate(opt.field_evaluations):
+        if ev.field.field_id in selected and ev.intervention_cost > 0:
+            labels.append(ev.field.field_name)
+            values.append(ev.intervention_cost)
+            colors.append(palette[i % len(palette)])
+
+    if opt.optimal.remaining_budget > 0 or not values:
+        labels.append("Remaining Budget")
+        values.append(max(0.0, opt.optimal.remaining_budget))
+        colors.append("#CBD5E1")
+
+    fig = go.Figure(
+        data=[
+            go.Pie(
+                labels=labels,
+                values=values,
+                hole=0.55,
+                marker=dict(colors=colors, line=dict(color="#FFFFFF", width=2)),
+                textinfo="label+percent",
+                hovertemplate="%{label}: ₹%{value:,.0f}<extra></extra>",
+            )
+        ]
+    )
+    fig.update_layout(
+        height=340,
+        margin=dict(l=16, r=16, t=46, b=24),
+        paper_bgcolor="rgba(0,0,0,0)",
+        title=dict(text="Shared Budget Allocation", font=dict(size=13.5, color="#12372A")),
+        showlegend=False,
+    )
+    return fig
+
+
+def build_strategy_net_savings_chart(comparisons: list[AllocationStrategyResult]) -> go.Figure:
+    """Compare net potential savings and intervention spend across triage strategies."""
+    names = [s.strategy_name for s in comparisons]
+    savings = [s.total_net_savings for s in comparisons]
+    spend = [s.total_intervention_cost for s in comparisons]
+    bar_colors = [
+        "#22C55E" if s.strategy_id == "optimized"
+        else ("#94A3B8" if s.strategy_id == "none" else "#12372A")
+        for s in comparisons
+    ]
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            name="Total Net Potential Savings",
+            x=names,
+            y=savings,
+            marker_color=bar_colors,
+            text=[format_inr(v, show_sign=True) for v in savings],
+            textposition="outside",
+            hovertemplate="%{x}<br>Net Savings: ₹%{y:,.0f}<extra></extra>",
+        )
+    )
+    fig.add_trace(
+        go.Bar(
+            name="Intervention Expenditure",
+            x=names,
+            y=spend,
+            marker_color="#F59E0B",
+            hovertemplate="%{x}<br>Expenditure: ₹%{y:,.0f}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        barmode="group",
+        height=360,
+        margin=dict(l=16, r=16, t=46, b=64),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="#FFFFFF",
+        title=dict(text="Strategy Comparison: Net Savings vs. Intervention Spend", font=dict(size=13.5, color="#12372A")),
+        yaxis=dict(title="Amount (INR ₹)", gridcolor="#E8F3EB", tickprefix="₹"),
+        xaxis=dict(tickangle=-8),
+        legend=dict(orientation="h", yanchor="bottom", y=-0.28, xanchor="center", x=0.5),
     )
     return fig

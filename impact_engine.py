@@ -326,14 +326,38 @@ class OperationalDependencyEngine:
             positions[name] = (float(meta.get("layer", 3)), float(meta.get("y", 0.5)))
 
         status_palette = {
-            "Trigger": ("#7f1d1d" if assessment.assessment_status == "suspected_disease" else "#14532d", "#fee2e2" if assessment.assessment_status == "suspected_disease" else "#dcfce7"),
-            "Potentially Affected": ("#b91c1c", "#fef2f2"),
-            "Monitor Closely": ("#b45309", "#fffbeb"),
-            "Indirect Exposure": ("#0369a1", "#f0f9ff"),
-            "Low Immediate Exposure": ("#475569", "#f8fafc"),
+            "Trigger": (
+                "#DC2626" if assessment.assessment_status == "suspected_disease" else "#12372A",
+                "#FEF2F2" if assessment.assessment_status == "suspected_disease" else "#E8F3EB",
+            ),
+            "Potentially Affected": ("#DC2626", "#FEF2F2"),
+            "Monitor Closely": ("#F59E0B", "#FFFBEB"),
+            "Indirect Exposure": ("#0284C7", "#F0F9FF"),
+            "Low Immediate Exposure": ("#94A3B8", "#F8FAFC"),
         }
 
         fig = go.Figure()
+
+        # Subtle vertical column lane bands for presentation clarity
+        lanes = [
+            (0.0, "Entry"),
+            (1.0, "Detection"),
+            (2.0, "Resources"),
+            (3.0, "Execution"),
+            (4.0, "Post-Harvest"),
+            (5.0, "Revenue"),
+            (6.0, "Finance"),
+        ]
+        for lx, ltitle in lanes:
+            fig.add_annotation(
+                x=lx,
+                y=1.01,
+                text=f"<b>{ltitle}</b>",
+                showarrow=False,
+                font=dict(size=10, color="#64748B", family="Inter, sans-serif"),
+                xref="x",
+                yref="y",
+            )
 
         # Draw edges as arrows using annotations + faint lines for hover stability
         all_edges: list[tuple[str, str, str]] = [
@@ -352,25 +376,24 @@ class OperationalDependencyEngine:
             dst_status = node_status.get(v, "Low Immediate Exposure")
 
             if src_status in ("Trigger", "Potentially Affected") and dst_status in ("Potentially Affected", "Monitor Closely"):
-                line_color = "rgba(185, 28, 28, 0.58)"
+                line_color = "rgba(220, 38, 38, 0.55)"
                 line_width = 2.0
             elif dst_status in ("Indirect Exposure", "Monitor Closely"):
-                line_color = "rgba(180, 83, 9, 0.45)"
+                line_color = "rgba(245, 158, 11, 0.52)"
                 line_width = 1.6
             else:
-                line_color = "rgba(100, 116, 139, 0.28)"
+                line_color = "rgba(100, 116, 139, 0.25)"
                 line_width = 1.1
 
-            # Offset arrow endpoints slightly to avoid overlapping node markers
             dx, dy = x1 - x0, y1 - y0
             dist = (dx * dx + dy * dy) ** 0.5 or 1.0
-            pad_start = 0.08 if u != "__trigger__" else 0.08
-            pad_end = 0.24 if abs(dx) > 0.5 else 0.08
+            pad_start = 0.20 if abs(dx) > 0.4 else 0.08
+            pad_end = 0.30 if abs(dx) > 0.4 else 0.11
 
             ax = x0 + (dx / dist) * pad_start
-            ay = y0 + (dy / dist) * (pad_start * 0.45)
+            ay = y0 + (dy / dist) * (pad_start * 0.42)
             bx = x1 - (dx / dist) * pad_end
-            by = y1 - (dy / dist) * (pad_end * 0.12)
+            by = y1 - (dy / dist) * (pad_end * 0.16)
 
             fig.add_annotation(
                 x=bx,
@@ -389,7 +412,6 @@ class OperationalDependencyEngine:
                 opacity=0.95,
             )
 
-            # Invisible midpoint hover for edge relationship
             if rel:
                 fig.add_trace(
                     go.Scatter(
@@ -435,7 +457,7 @@ class OperationalDependencyEngine:
                 )
                 for n in nodes
             ]
-            display_name = "Visual Entry Point" if status_label == "Trigger" else status_label
+            display_name = "Entry Point" if status_label == "Trigger" else status_label
             fig.add_trace(
                 go.Scatter(
                     x=xs,
@@ -444,9 +466,9 @@ class OperationalDependencyEngine:
                     name=display_name,
                     text=labels,
                     textposition="middle center",
-                    textfont=dict(size=10.5, color="#1c2420", family="Inter, sans-serif"),
+                    textfont=dict(size=10.5, color="#172B20", family="Inter, sans-serif"),
                     marker=dict(
-                        size=58 if status_label == "Trigger" else 56,
+                        size=64 if status_label == "Trigger" else 62,
                         symbol="square",
                         color=fill_color,
                         line=dict(color=border_color, width=2.2),
@@ -457,34 +479,34 @@ class OperationalDependencyEngine:
             )
 
         fig.update_layout(
-            height=450,
-            margin=dict(l=18, r=18, t=38, b=18),
-            paper_bgcolor="rgba(255,255,255,0.0)",
-            plot_bgcolor="#faf9f6",
+            height=470,
+            margin=dict(l=18, r=18, t=42, b=28),
+            paper_bgcolor="#FFFFFF",
+            plot_bgcolor="#F7F9F6",
             title=dict(
-                text="Potential Operational Domino-Effect Map (Directional Dependency View)",
-                font=dict(size=14, color="#14532d", family="Inter, sans-serif"),
+                text="Operational Domino-Effect Map — Potential Cascading Dependencies",
+                font=dict(size=14, color="#12372A", family="Inter, sans-serif"),
                 x=0.01,
             ),
             legend=dict(
                 orientation="h",
                 yanchor="bottom",
-                y=-0.12,
+                y=-0.10,
                 xanchor="center",
                 x=0.5,
-                font=dict(size=11, color="#334155"),
+                font=dict(size=11, color="#64748B"),
             ),
             xaxis=dict(
                 showgrid=False,
                 zeroline=False,
                 showticklabels=False,
-                range=[-0.45, 6.45],
+                range=[-0.48, 6.48],
             ),
             yaxis=dict(
                 showgrid=False,
                 zeroline=False,
                 showticklabels=False,
-                range=[-0.02, 1.02],
+                range=[-0.02, 1.09],
             ),
         )
         return fig

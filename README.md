@@ -1,11 +1,53 @@
 # AgriShield AI
 
-**AI-Powered Crop Disease Detection and Business Impact Intelligence**  
-*Detect the Disease. Predict the Impact. Protect the Profit.*
+**AI-Powered Farm Triage and Resource Optimization**  
+*Protect Every Acre. Optimize Every Decision.*
 
-AgriShield AI is a functional AI-powered MVP that connects multimodal crop image screening (via the Google Gen AI SDK and Gemini Flash) with **operational domino-effect mapping** (NetworkX + Plotly), **deterministic financial scenario estimation** (Python), and **budget-aware intervention ranking** inside a modern Streamlit dashboard.
+AgriShield AI is an enterprise-style agricultural decision-support SaaS MVP. Crop disease detection via Google Gemini is the **supporting intake signal**, while **multi-field farm triage**, **operational domino-effect intelligence**, **financial loss prevention**, and **shared resource optimization** are the primary business solutions.
 
 > **Important Disclaimer:** AgriShield AI is a functional decision-support MVP, **not** a clinically or agronomically validated disease diagnosis system. Suspected conditions are never presented as confirmed diagnoses, no chemical dosages or mixing instructions are provided, and all financial outputs are editable scenario estimates rather than guaranteed forecasts or net farm profit.
+
+---
+
+## Core Differentiation: Multi-Field Farm Triage & Shared Resource Optimization
+
+Instead of treating each leaf scan in isolation, AgriShield AI answers the real operational question farmers and cooperatives face when budgets, labour, and inputs are limited:
+
+> *Given multiple affected fields and shared budget, worker-hours, and input stock, **which combination of interventions maximizes total net potential savings** — and which deferred fields still require urgent expert inspection?*
+
+**Workflow:** `Scan or Report → Assess → Prioritize → Optimize → Act`
+
+### Presentation-Ready 3-Field Demo (Simulated)
+Under a **₹15,000 shared budget**, **24 worker-hours**, and **20 input units**:
+- **Field A (Tomato):** Baseline loss `₹35,000`, cost `₹7,000`, residual `₹10,000` → Net savings `₹18,000` *(deferred financially; expert-review guardrail flagged)*
+- **Field B (Potato):** Baseline loss `₹70,000`, cost `₹10,000`, residual `₹10,000` → Net savings `₹50,000` *(selected)*
+- **Field C (Soybean):** Baseline loss `₹20,000`, cost `₹5,000`, residual `₹5,000` → Net savings `₹10,000` *(selected)*
+
+Dynamically calculated by `optimizer_engine.py` (`itertools.combinations` exact search — zero hardcoding):
+- **Selected:** Field B + Field C
+- **Total Baseline Potential Loss:** `₹1,25,000`
+- **Total Intervention Expenditure:** `₹15,000`
+- **Estimated Loss Avoided:** `₹75,000`
+- **Net Potential Savings:** `₹60,000`
+- **Remaining Budget:** `₹0`
+
+### What-If Strategy Comparison
+Under identical shared constraints, the What-If Simulator compares:
+1. **No Intervention**
+2. **Highest Visible Severity First**
+3. **Lowest Intervention Cost First**
+4. **Optimized Allocation** (exact combination search)
+
+### AI Integration Status States
+The sidebar and page headers explicitly distinguish 5 states (never marking AI as operational solely because a key exists):
+- `AI not configured`
+- `AI configured but not verified`
+- `AI verified and operational`
+- `Demo mode`
+- `AI request failed`
+
+### Optimizer Scalability Note
+The MVP uses exact exhaustive subset search (`itertools.combinations`) capped at **12 fields** (`2^12 = 4,096` subsets) for instant interactive updates. Larger enterprise portfolios should transition to mixed-integer linear programming (MILP).
 
 ---
 
