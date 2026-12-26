@@ -145,20 +145,28 @@ Respond ONLY with valid JSON matching the required schema."""
 
 def _sanitize_error_message(exc: Exception) -> str:
     """Map SDK exceptions to clear, user-friendly messages without exposing credentials."""
+    if isinstance(exc, AIEngineError):
+        return str(exc)
+
     msg = str(exc)
     lower = msg.lower()
 
-    if any(tok in lower for tok in ("api_key", "api key", "unauthenticated", "invalid argument", "401", "permission_denied", "403")):
+    if any(tok in lower for tok in ("api_key", "api key", "unauthenticated", "401", "permission_denied", "403")):
         return (
             "Gemini API authentication or permission failed. Please verify your GEMINI_API_KEY "
             "and ensure the Generative Language API is enabled for your account."
+        )
+    if any(tok in lower for tok in ("invalid argument", "invalid_argument", "400")):
+        return (
+            "Gemini API rejected the request as invalid. Please check the uploaded image "
+            "and farm inputs, then try again."
         )
     if any(tok in lower for tok in ("quota", "resource_exhausted", "rate limit", "429")):
         return (
             "Gemini API quota or rate limit exceeded. Please wait a moment and retry, "
             "or check your API billing/quota limits."
         )
-    if any(tok in lower for tok in ("not found", "404", "model", "is not supported")):
+    if any(tok in lower for tok in ("not found", "404", "is not supported", "model_not_found", "unknown model")):
         return (
             "The configured GEMINI_MODEL is unavailable or does not support multimodal requests "
             "for this account. Update GEMINI_MODEL (for example, gemini-2.5-flash) and retry."
@@ -301,7 +309,20 @@ def analyze_crop_image(
             lower = str(exc).lower()
             # Do not retry auth or unavailable model errors
             non_retryable = any(
-                tok in lower for tok in ("api_key", "unauthenticated", "401", "403", "permission_denied", "not found", "404")
+                tok in lower
+                for tok in (
+                    "api_key",
+                    "api key",
+                    "unauthenticated",
+                    "401",
+                    "403",
+                    "permission_denied",
+                    "not found",
+                    "404",
+                    "invalid argument",
+                    "invalid_argument",
+                    "400",
+                )
             )
             if non_retryable or attempt >= API_MAX_RETRIES:
                 raise AIEngineError(_sanitize_error_message(exc)) from exc

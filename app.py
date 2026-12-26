@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -14,6 +15,7 @@ from ai_engine import (
     AIEngineError,
     ImageValidationError,
     analyze_crop_image,
+    build_structured_action_plan,
     validate_and_prepare_image,
 )
 from config import (
@@ -26,10 +28,18 @@ from config import (
     format_inr,
     has_gemini_api_key,
 )
-from financial_engine import default_assumptions_for_assessment
+from decision_engine import default_scenarios_for_farm, evaluate_and_rank_scenarios
+from financial_engine import (
+    build_strategy_net_savings_chart,
+    default_assumptions_for_assessment,
+)
+from impact_engine import OperationalDependencyEngine
 from optimizer_engine import optimize_multi_field_allocation
+from report_generator import generate_html_report, generate_multi_field_html_report
 from sample_data import get_multi_field_demo_scenario
 from schemas import (
+    AnalysisRecord,
+    CropAssessment,
     FarmProfile,
     FieldRecord,
     SharedResourceConfig,
@@ -79,9 +89,24 @@ def _esc(val: object) -> str:
     return html.escape(str(val if val is not None else ""))
 
 
+def _clear_alloc_widget_keys(field_id: str | None = None) -> None:
+    """Clear cached Step 2 assumption input keys so edits in Step 1 reflect immediately."""
+    prefixes = (
+        (f"alloc_cost_{field_id}", f"alloc_loss_{field_id}", f"alloc_eff_{field_id}")
+        if field_id is not None
+        else ("alloc_cost_", "alloc_loss_", "alloc_eff_")
+    )
+    for key in list(st.session_state.keys()):
+        if field_id is not None and key in prefixes:
+            del st.session_state[key]
+        elif field_id is None and key.startswith(prefixes):
+            del st.session_state[key]
+
+
 def _load_sample_farm() -> None:
     """Load the clearly labelled 3-field simulated farm demonstration."""
     demo = get_multi_field_demo_scenario()
+    _clear_alloc_widget_keys()
     st.session_state["fields"] = [f.model_copy(deep=True) for f in demo["fields"]]
     st.session_state["budget_inr"] = float(demo["resources"].total_budget_inr)
     st.session_state["budget_input"] = float(demo["resources"].total_budget_inr)
@@ -91,12 +116,105 @@ def _load_sample_farm() -> None:
 
 
 def _clear_farm() -> None:
+    _clear_alloc_widget_keys()
     st.session_state["fields"] = []
     st.session_state["budget_inr"] = 15000.0
     st.session_state["budget_input"] = 15000.0
     st.session_state["demo_mode"] = False
     st.session_state["ai_error"] = None
     st.session_state["optimization_triggered"] = False
+
+
+def _has_simulated_fields(fields: list[FieldRecord]) -> bool:
+    return bool(
+        st.session_state.get("demo_mode")
+        or any("simulated" in f.data_source_label.lower() for f in fields)
+    )
+
+
+def _severity_defaults(severity: VisibleSeverity, affected_acres: float) -> tuple[float, UrgencyLevel, bool]:
+    """Return consistent (loss_rate, urgency, expert_review_required) for a severity & acreage."""
+    if affected_acres <= 0:
+        return 0.0, "routine_monitoring", False
+    loss_rate = {"low": 0.15, "moderate": 0.35, "high": 0.50, "unknown": 0.30}.get(severity, 0.30)
+    urgency: UrgencyLevel = (
+        "urgent_expert_review"
+        if severity == "high"
+        else ("prompt_expert_review" if severity in ("moderate", "unknown") else "routine_monitoring")
+    )
+    expert_req = severity in ("high", "moderate", "unknown")
+    return loss_rate, urgency, expert_req
+
+
+def _build_field_analysis_context(
+    field: FieldRecord,
+    budget_inr: float,
+) -> tuple[FarmProfile, CropAssessment, bool]:
+    """Construct (FarmProfile, CropAssessment, is_simulated) for single-field deep-dive analysis."""
+    is_sim = "simulated" in field.data_source_label.lower() or st.session_state.get("demo_mode", False)
+    input_label_map = {
+        "good": "Good — Basic inputs & tools available locally",
+        "moderate": "Moderate — Partial inputs on hand; procurement may take 2–3 days",
+        "limited": "Limited — Minimal inputs on hand; local supply constrained",
+        "none": "None — No inputs currently available",
+    }
+    farm = FarmProfile(
+        farm_name=field.field_name,
+        farm_location="Not specified",
+        crop_type=field.crop_type,
+        total_farm_acres=field.total_acres,
+        affected_acres=field.affected_acres,
+        growth_stage=field.growth_stage,
+        expected_revenue_inr=field.expected_revenue_inr,
+        available_budget_inr=max(0.0, float(budget_inr)),
+        available_workers=max(1, int(round(field.required_worker_hours / 8.0))) if field.required_worker_hours > 0 else 2,
+        input_availability=input_label_map.get(field.required_input_tier, input_label_map["moderate"]),
+        farmer_observations=field.notes,
+    )
+    if field.ai_assessment is not None:
+        return farm, field.ai_assessment, is_sim
+
+    status = "healthy" if field.affected_acres <= 0 else "suspected_disease"
+    symptoms = [field.notes] if field.notes else (
+        ["No affected acreage reported."] if status == "healthy" else [f"Reported issue: {field.known_or_suspected_problem}"]
+    )
+    assessment = CropAssessment(
+        detected_crop=field.crop_type,
+        assessment_status=status,  # type: ignore[arg-type]
+        suspected_disease="None observed" if status == "healthy" else field.known_or_suspected_problem,
+        alternative_diagnoses=[] if status == "healthy" else ["Requires in-person agronomist/KVK verification"],
+        disease_category="None" if status == "healthy" else "Reported / Unverified",
+        visible_symptoms=symptoms,
+        visible_severity="low" if status == "healthy" else field.visible_severity,
+        qualitative_certainty="low" if status != "healthy" else "moderate",
+        image_quality=f"No live image attached ({field.data_source_label}).",
+        possible_causes=[],
+        potential_spread_concerns=(
+            "No immediate spread indicated from zero reported affected acreage."
+            if status == "healthy"
+            else "Potential spread depends on local weather, crop stage, and verified cause."
+        ),
+        recommended_urgency="routine_monitoring" if status == "healthy" else field.urgency,
+        potentially_affected_operations=[] if status == "healthy" else ["Crop Health", "Pest and Disease Management"],
+        suggested_non_chemical_actions=[
+            "Inspect representative rows beyond visibly affected plants.",
+            "Document progression with dated photos before disease-specific spending.",
+        ],
+        recommended_expert_verification=(
+            "Routine monitoring recommended; consult an agronomist if symptoms appear."
+            if status == "healthy"
+            else "Confirm the reported condition with a local agronomist or Krishi Vigyan Kendra (KVK) before applying disease-specific treatments."
+        ),
+        preventive_measures=[
+            "Maintain field sanitation, airflow, and balanced irrigation timing.",
+            "Keep a seasonal log of symptoms, weather, and actual intervention costs.",
+        ],
+        important_limitations=[
+            f"Assessment source: {field.data_source_label} — not generated from a live Gemini image analysis.",
+            "A single image or farmer report cannot confirm a diagnosis or establish disease prevalence across the entire farm.",
+        ],
+    )
+    return farm, assessment, is_sim
 
 
 def _shared_resources_for_budget(budget: float) -> SharedResourceConfig:
@@ -221,7 +339,7 @@ def _render_impact_chart(total_baseline_loss: float, total_residual_loss: float,
                 name="Recommended Intervention Cost",
                 x=["Before Allocation", "After Recommended Allocation"],
                 y=[0.0, total_spend],
-                marker_color=["rgba(0,0,0,0)", "#234E3D"],
+                marker_color="#234E3D",
                 text=["", format_inr(total_spend) if total_spend > 0 else ""],
                 textposition="outside",
                 hovertemplate="%{x}<br>Intervention Cost: ₹%{y:,.0f}<extra></extra>",
@@ -283,11 +401,14 @@ def _page_crop_assessment() -> None:
             _clear_farm()
             st.rerun()
 
-    if st.session_state["demo_mode"]:
+    if _has_simulated_fields(fields):
+        banner_text = (
+            "Field details, conditions, and financial figures are simulated examples for demonstration, not live AI analysis."
+            if st.session_state["demo_mode"]
+            else "This workspace includes simulated sample field(s) alongside user-entered field(s). Check each field's source label."
+        )
         st.markdown(
-            "<div class='ag-notice ag-notice-sim'><strong>Simulated sample farm loaded.</strong> "
-            "Field details, conditions, and financial figures are simulated examples for demonstration, "
-            "not live AI analysis.</div>",
+            f"<div class='ag-notice ag-notice-sim'><strong>Simulated sample data present.</strong> {banner_text}</div>",
             unsafe_allow_html=True,
         )
 
@@ -510,16 +631,52 @@ def _page_crop_assessment() -> None:
             )
             save_col, rm_col = st.columns([1, 1])
             if save_col.button("Save changes", key=f"save_{field.field_id}"):
-                st.session_state["fields"][idx] = field.model_copy(
-                    update={
-                        "known_or_suspected_problem": new_prob.strip() or field.known_or_suspected_problem,
-                        "visible_severity": new_sev,
-                        "affected_acres": float(new_aff),
-                        "expert_review_required": bool(new_sev == "high" or field.expert_review_required),
-                    }
+                aff_val = float(new_aff)
+                aff_changed = abs(aff_val - field.affected_acres) > 1e-6
+                sev_changed = new_sev != field.visible_severity
+                new_loss_rate, new_urgency, new_expert_req = _severity_defaults(new_sev, aff_val)
+                ai_uncertain = (
+                    field.ai_assessment is not None
+                    and field.ai_assessment.assessment_status in ("uncertain", "invalid_image")
                 )
+
+                updates: dict[str, object] = {
+                    "known_or_suspected_problem": new_prob.strip() or field.known_or_suspected_problem,
+                    "visible_severity": new_sev,
+                    "affected_acres": aff_val,
+                }
+                if aff_val <= 0:
+                    updates.update(
+                        {
+                            "loss_rate": 0.0,
+                            "intervention_cost_inr": 0.0,
+                            "effectiveness": 0.0,
+                            "required_worker_hours": 0.0,
+                            "required_input_units": 0.0,
+                            "required_input_tier": "none",
+                            "urgency": "resubmit_image" if ai_uncertain else "routine_monitoring",
+                            "expert_review_required": ai_uncertain,
+                        }
+                    )
+                else:
+                    if sev_changed or field.loss_rate == 0.0:
+                        updates["loss_rate"] = new_loss_rate
+                    if aff_changed:
+                        updates["intervention_cost_inr"] = _default_cost_estimate(field.expected_revenue_inr, aff_val)
+                        updates["required_worker_hours"] = max(4.0, aff_val * 4.0)
+                        updates["required_input_units"] = max(2.0, aff_val * 2.5)
+                        updates["required_input_tier"] = "minimal" if field.required_input_tier == "none" else field.required_input_tier
+                    if field.effectiveness == 0.0:
+                        updates["effectiveness"] = 0.70
+                    if sev_changed or aff_changed:
+                        updates["urgency"] = new_urgency
+                        updates["expert_review_required"] = bool(new_expert_req or ai_uncertain)
+
+                st.session_state["fields"][idx] = field.model_copy(update=updates)
+                _clear_alloc_widget_keys(field.field_id)
                 st.rerun()
             if rm_col.button("Remove field", key=f"rm_{field.field_id}"):
+                _clear_alloc_widget_keys(field.field_id)
                 st.session_state["fields"].pop(idx)
                 st.rerun()
 
@@ -560,10 +717,10 @@ def _page_smart_allocation() -> None:
             st.rerun()
         return
 
-    if st.session_state["demo_mode"]:
+    if _has_simulated_fields(fields):
         st.markdown(
             "<div class='ag-notice ag-notice-sim'><strong>Simulated estimates.</strong> "
-            "Field losses, costs, and savings below use simulated sample assumptions, not live AI predictions or guaranteed outcomes.</div>",
+            "One or more fields use simulated sample assumptions, not live AI predictions or guaranteed outcomes.</div>",
             unsafe_allow_html=True,
         )
 
@@ -741,6 +898,116 @@ def _page_smart_allocation() -> None:
         ),
         width="stretch",
     )
+
+    # Collapsed Advanced Analysis expander (keeps main 2-step view simple & uncluttered)
+    with st.expander("Advanced analysis: What-If strategies & report export", expanded=False):
+        tab_strat, tab_deep, tab_export = st.tabs(
+            ["What-If Strategies", "Field Deep-Dive & Domino Map", "Export HTML Report"]
+        )
+
+        with tab_strat:
+            st.caption(
+                "Compares four allocation strategies under the exact same budget constraints. "
+                "The 'Highest Visible Severity First' and 'Lowest Intervention Cost First' baselines are greedy heuristics "
+                "that do not filter out negative net-savings fields."
+            )
+            strat_rows = [
+                {
+                    "Strategy": s.strategy_name,
+                    "Selected Fields": ", ".join(s.selected_field_names) if s.selected_field_names else "None",
+                    "Spend": format_inr(s.total_intervention_cost),
+                    "Loss Avoided": format_inr(s.total_loss_avoided),
+                    "Residual Loss": format_inr(s.total_residual_loss),
+                    "Net Savings": format_inr(s.total_net_savings, show_sign=True),
+                    "Remaining Budget": format_inr(s.remaining_budget),
+                }
+                for s in opt.strategy_comparisons
+            ]
+            st.dataframe(pd.DataFrame(strat_rows), width="stretch", hide_index=True)
+            st.plotly_chart(
+                build_strategy_net_savings_chart(opt.strategy_comparisons),
+                width="stretch",
+            )
+            st.caption(opt.scalability_note)
+
+        with tab_deep:
+            st.caption(
+                "Inspect cascading operational dependencies (NetworkX graph) and single-field budget scenarios "
+                "without re-calling the Gemini API."
+            )
+            field_options = {f.field_id: f"{f.field_name} — {f.crop_type}" for f in fields}
+            picked_id = st.selectbox(
+                "Select a field to inspect",
+                options=list(field_options.keys()),
+                format_func=lambda fid: field_options[fid],
+                key="deep_dive_field_id",
+            )
+            picked_field = next(f for f in fields if f.field_id == picked_id)
+            f_profile, f_assessment, f_is_sim = _build_field_analysis_context(picked_field, budget)
+
+            dep_engine = OperationalDependencyEngine()
+            impact_items, node_status = dep_engine.analyze_impacts(f_assessment, f_profile)
+            st.plotly_chart(dep_engine.build_plotly_graph(node_status, f_assessment), width="stretch")
+
+            assumptions = default_assumptions_for_assessment(f_assessment)
+            single_scenarios = default_scenarios_for_farm(f_profile, f_assessment)
+            decision_summary = evaluate_and_rank_scenarios(single_scenarios, f_profile, assumptions, f_assessment)
+            st.markdown(f"**Single-field screening summary:** {decision_summary.headline}")
+            st.caption(decision_summary.rationale)
+
+            action_plan = build_structured_action_plan(
+                f_profile,
+                f_assessment,
+                decision_summary.recommended,
+                plan_source="demo_simulated" if f_is_sim else "structured_fallback",
+            )
+            single_record = AnalysisRecord(
+                analysis_id=f"AG-{picked_field.field_id}",
+                timestamp_iso=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                mode="demo_simulated" if (f_is_sim or picked_field.ai_assessment is None) else "real_ai",
+                model_used="Simulated / Structured Screening" if picked_field.ai_assessment is None else "Gemini Multimodal",
+                demo_label=picked_field.data_source_label if f_is_sim else None,
+                farm=f_profile,
+                assessment=f_assessment,
+                action_plan=action_plan,
+            )
+            single_html = generate_html_report(
+                single_record,
+                impact_items,
+                assumptions,
+                decision_summary,
+                action_plan,
+            )
+            st.download_button(
+                label=f"Download {picked_field.field_name} HTML Report",
+                data=single_html.encode("utf-8"),
+                file_name=f"agrishield_{picked_field.field_id.lower()}_report.html",
+                mime="text/html",
+                width="stretch",
+                key=f"dl_single_{picked_field.field_id}",
+            )
+
+        with tab_export:
+            st.caption(
+                "Download a self-contained, print-friendly HTML report covering all fields, "
+                "recommended allocations, urgent expert-review safeguards, and What-If strategy comparisons."
+            )
+            timestamp_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            portfolio_html = generate_multi_field_html_report(
+                opt=opt,
+                resources=resources,
+                timestamp_iso=timestamp_iso,
+                has_simulated_fields=_has_simulated_fields(fields),
+            )
+            st.download_button(
+                label="Download Multi-Field HTML Report",
+                data=portfolio_html.encode("utf-8"),
+                file_name="agrishield_multi_field_report.html",
+                mime="text/html",
+                type="primary",
+                width="stretch",
+                key="dl_portfolio_html",
+            )
 
 
 # ---------------------------------------------------------------------------

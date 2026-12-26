@@ -25,11 +25,12 @@ class FarmProfile(BaseModel):
     )
     farmer_observations: str = Field(default="", max_length=1000)
 
-    @field_validator("farm_name", "farm_location", "crop_type", "growth_stage", "input_availability")
+    @field_validator("farm_name", "farm_location", "crop_type", "growth_stage", "input_availability", mode="before")
     @classmethod
-    def strip_text(cls, value: str) -> str:
-        cleaned = " ".join(value.replace("\x00", "").split())
-        return cleaned
+    def strip_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            return " ".join(value.replace("\x00", "").split())
+        return value
 
     @model_validator(mode="after")
     def validate_affected_area(self) -> "FarmProfile":
@@ -260,6 +261,21 @@ class FieldRecord(BaseModel):
     ai_assessment: Optional[CropAssessment] = None
     image_bytes_available: bool = False
     notes: str = Field(default="", max_length=1000)
+
+    @field_validator(
+        "field_id",
+        "field_name",
+        "crop_type",
+        "growth_stage",
+        "data_source_label",
+        "known_or_suspected_problem",
+        mode="before",
+    )
+    @classmethod
+    def strip_field_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            return " ".join(value.replace("\x00", "").split())
+        return value
 
     @model_validator(mode="after")
     def validate_field_area(self) -> "FieldRecord":

@@ -172,3 +172,122 @@ def test_html_report_generation_escapes_untrusted_text():
     assert "&lt;script&gt;alert" in report
     assert "SIMULATED DEMO REPORT" in report
     assert "AgriShield AI" in report
+    # Ensure APP_TITLE isn't rendered redundantly directly under the tagline when equal to APP_NAME
+    assert "<div class='muted'>AgriShield AI</div>" not in report
+
+
+def test_whitespace_only_names_rejected():
+    from schemas import FieldRecord
+
+    with pytest.raises(ValidationError):
+        FarmProfile(
+            farm_name="   \t  ",
+            total_farm_acres=5.0,
+            affected_acres=1.0,
+            expected_revenue_inr=100_000,
+            available_budget_inr=5_000,
+            available_workers=1,
+        )
+
+    with pytest.raises(ValidationError):
+        FieldRecord(
+            field_id="F-1",
+            field_name="   ",
+            crop_type="Tomato",
+            total_acres=5.0,
+            affected_acres=1.0,
+            expected_revenue_inr=100_000,
+        )
+
+    # Null bytes and surrounding whitespace are cleaned cleanly for valid names
+    valid = FieldRecord(
+        field_id=" F-1 ",
+        field_name="  North\x00  Plot  ",
+        crop_type=" Tomato ",
+        total_acres=5.0,
+        affected_acres=1.0,
+        expected_revenue_inr=100_000,
+    )
+    assert valid.field_id == "F-1"
+    assert valid.field_name == "North Plot"
+    assert valid.crop_type == "Tomato"
+
+
+def test_empty_gemini_response_preserves_specific_message(monkeypatch):
+    import ai_engine
+
+    monkeypatch.setattr(ai_engine.time, "sleep", lambda *_: None)
+    demo = get_demo_scenarios()["tomato_early_blight"]
+
+    class _EmptyModels:
+        def generate_content(self, model, contents, config):
+            return SimpleNamespace(text="   ", parsed=None)
+
+    mock_client = SimpleNamespace(models=_EmptyModels())
+    img_bytes = _make_image_bytes(fmt="JPEG", size=(200, 200))
+
+    with pytest.raises(AIEngineError) as exc_info:
+        analyze_crop_image(
+            prepared_image_bytes=img_bytes,
+            farm=demo["farm"],
+            client=mock_client,
+            model_name="gemini-2.5-flash",
+        )
+    msg = str(exc_info.value).lower()
+    assert "empty response" in msg
+    assert "gemini_model is unavailable" not in msg
+
+
+def test_invalid_argument_error_not_misclassified_as_auth(monkeypatch):
+    import ai_engine
+
+    monkeypatch.setattr(ai_engine.time, "sleep", lambda *_: None)
+    demo = get_demo_scenarios()["tomato_early_blight"]
+    secret_like = "AIzaSyFAKE_SECRET_999999"
+    calls = {"n": 0}
+
+    class _InvalidArgModels:
+        def generate_content(self, model, contents, config):
+            calls["n"] += 1
+            raise RuntimeError(f"400 INVALID_ARGUMENT: bad payload {secret_like}")
+
+    mock_client = SimpleNamespace(models=_InvalidArgModels())
+    img_bytes = _make_image_bytes(fmt="JPEG", size=(200, 200))
+
+    with pytest.raises(AIEngineError) as exc_info:
+        analyze_crop_image(
+            prepared_image_bytes=img_bytes,
+            farm=demo["farm"],
+            client=mock_client,
+            model_name="gemini-2.5-flash",
+        )
+    msg = str(exc_info.value).lower()
+    assert calls["n"] == 1
+    assert secret_like not in str(exc_info.value)
+    assert "invalid" in msg
+    assert "authentication" not in msg
+
+
+def test_multi_field_html_report_escapes_xss_and_includes_strategies():
+    from optimizer_engine import optimize_multi_field_allocation
+    from report_generator import generate_multi_field_html_report
+    from sample_data import get_multi_field_demo_scenario
+
+    demo = get_multi_field_demo_scenario()
+    xss = "<img src=x onerror=alert(1)>"
+    fields = [demo["fields"][0].model_copy(update={"field_name": f"{xss} Field"})] + demo["fields"][1:]
+    opt = optimize_multi_field_allocation(fields, demo["resources"])
+
+    html_out = generate_multi_field_html_report(
+        opt=opt,
+        resources=demo["resources"],
+        timestamp_iso="2026-12-26 08:00 UTC",
+        has_simulated_fields=True,
+    )
+    assert xss not in html_out
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html_out
+    assert "What-If Strategy Comparison" in html_out
+    assert "Highest Visible Severity First" in html_out
+    assert "Optimized Allocation" in html_out
+    assert "Urgent Expert Review Safeguard" in html_out
+    assert "SIMULATED / MIXED DEMO REPORT" in html_out

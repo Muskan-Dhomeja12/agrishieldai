@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Optional
 
 import plotly.graph_objects as go
@@ -57,6 +58,17 @@ def calculate_scenario_metrics(
       Estimated Revenue Retained = Expected Total Revenue - Residual Potential Loss
       ROI Percentage = Net Potential Savings / Intervention Cost * 100 (None if cost == 0)
     """
+    for label, value in (
+        ("Expected total revenue", expected_total_revenue),
+        ("Total farm acreage", total_farm_acres),
+        ("Affected acreage", affected_acres),
+        ("Loss rate", loss_rate),
+        ("Intervention cost", intervention_cost),
+        ("Intervention effectiveness", effectiveness),
+        ("Available budget", available_budget),
+    ):
+        if not math.isfinite(value):
+            raise ValueError(f"{label} must be a finite number.")
     if total_farm_acres <= 0:
         raise ValueError("Total farm acreage must be greater than zero.")
     if affected_acres < 0 or affected_acres > total_farm_acres:

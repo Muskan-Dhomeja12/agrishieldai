@@ -157,8 +157,8 @@ def has_gemini_api_key() -> bool:
 
 def format_inr(amount: float, show_sign: bool = False) -> str:
     """Format a numeric value as Indian Rupees with Indian digit grouping."""
-    negative = amount < 0
     abs_val = round(abs(amount))
+    negative = amount < 0 and abs_val > 0
     digits = str(abs_val)
 
     if len(digits) > 3:

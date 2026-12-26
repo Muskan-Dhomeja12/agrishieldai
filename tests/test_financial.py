@@ -117,3 +117,41 @@ def test_financial_assumptions_ordering_and_bounds():
         FinancialAssumptions(loss_rate_low=0.1, loss_rate_base=0.3, loss_rate_high=1.5)
     valid = FinancialAssumptions(loss_rate_low=0.1, loss_rate_base=0.3, loss_rate_high=0.5)
     assert valid.loss_rate_base == 0.3
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"expected_total_revenue": float("nan")},
+        {"expected_total_revenue": float("inf")},
+        {"total_farm_acres": float("nan")},
+        {"affected_acres": float("nan")},
+        {"intervention_cost": float("nan")},
+        {"available_budget": float("inf")},
+        {"loss_rate": float("nan")},
+        {"effectiveness": float("nan")},
+    ],
+)
+def test_non_finite_financial_inputs_raise_value_error(kwargs):
+    params = dict(
+        expected_total_revenue=200_000,
+        total_farm_acres=5.0,
+        affected_acres=1.0,
+        loss_rate=0.30,
+        intervention_cost=2_000,
+        effectiveness=0.50,
+        available_budget=8_000,
+    )
+    params.update(kwargs)
+    with pytest.raises(ValueError, match="finite"):
+        calculate_scenario_metrics(**params)
+
+
+def test_format_inr_avoids_negative_zero():
+    from config import format_inr
+
+    assert format_inr(-0.4) == "₹0"
+    assert format_inr(-0.0) == "₹0"
+    assert format_inr(-0.6) == "-₹1"
+    assert format_inr(0.4, show_sign=True) == "₹0"
+    assert format_inr(125_000) == "₹1,25,000"
